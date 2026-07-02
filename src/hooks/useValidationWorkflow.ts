@@ -206,6 +206,17 @@ export function useValidationWorkflow(initialGuidelines?: InitialGuidelines) {
       const { runId: newRunId } = await response.json();
       setRunId(newRunId);
 
+      // Save inputs associated with this runId to localStorage
+      const runInputs = {
+        images,
+        postText,
+        generalGuidelines,
+        instagramGuidelines,
+        postTypeGuidelines,
+        postType
+      };
+      localStorage.setItem(`run_inputs_${newRunId}`, JSON.stringify(runInputs));
+
       // Start reading progression stream
       readProgressStream(newRunId);
       // Also start polling in parallel as a fallback safety net (e.g. if the stream hangs or is buffered)
@@ -216,7 +227,7 @@ export function useValidationWorkflow(initialGuidelines?: InitialGuidelines) {
       setErrorMessage(err.message || "An error occurred starting the workflow.");
       setStepsProgress(prev => ({
         ...prev,
-        vision: { status: "failed", message: err.message || "Failed to start" }
+        getGuidelines: { status: "failed", message: err.message || "Failed to start" }
       }));
     }
   };
@@ -436,6 +447,57 @@ export function useValidationWorkflow(initialGuidelines?: InitialGuidelines) {
   const applySuggestedCopy = (suggestedText: string) => {
     setPostText(suggestedText);
   };
+
+  // Sync URL -> State on mount (if runId exists in the URL)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlRunId = params.get("runId");
+    if (urlRunId) {
+      setRunId(urlRunId);
+      setWorkflowStatus("running");
+      
+      // Attempt to restore inputs from localStorage
+      const savedInputsStr = localStorage.getItem(`run_inputs_${urlRunId}`);
+      if (savedInputsStr) {
+        try {
+          const savedInputs = JSON.parse(savedInputsStr);
+          if (savedInputs.images) setImages(savedInputs.images);
+          if (savedInputs.postText) setPostText(savedInputs.postText);
+          if (savedInputs.generalGuidelines) setGeneralGuidelines(savedInputs.generalGuidelines);
+          if (savedInputs.instagramGuidelines) setInstagramGuidelines(savedInputs.instagramGuidelines);
+          if (savedInputs.postTypeGuidelines) setPostTypeGuidelines(savedInputs.postTypeGuidelines);
+          if (savedInputs.postType) setPostType(savedInputs.postType);
+        } catch (e) {
+          console.error("Failed to restore inputs for run:", e);
+        }
+      }
+      
+      // Start reading progression stream
+      readProgressStream(urlRunId);
+      // Also start polling in parallel as a fallback safety net
+      pollRunStatus(urlRunId);
+    }
+  }, []);
+
+  // Sync State -> URL when runId changes
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (runId) {
+      if (params.get("runId") !== runId) {
+        params.set("runId", runId);
+        const newUrl = `${window.location.pathname}?${params.toString()}`;
+        window.history.pushState({}, "", newUrl);
+      }
+    } else {
+      if (params.has("runId")) {
+        params.delete("runId");
+        const newUrl = params.toString() 
+          ? `${window.location.pathname}?${params.toString()}` 
+          : window.location.pathname;
+        window.history.pushState({}, "", newUrl);
+      }
+    }
+  }, [runId]);
 
   const hasDeepseek = !!((apiKeys.deepseek && !isDummyKey(apiKeys.deepseek)) || serverKeys.deepseek);
   const hasGemini = !!((apiKeys.gemini && !isDummyKey(apiKeys.gemini)) || serverKeys.gemini);
